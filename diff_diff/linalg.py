@@ -5552,12 +5552,22 @@ class LinearRegression:
             and self.survey_design.uses_replicate_variance
         )
         if effective_df is not None and effective_df <= 0 and not _is_replicate:
-            warnings.warn(
-                f"Degrees of freedom is non-positive (df={effective_df}). "
-                "Using normal distribution instead of t-distribution for inference.",
-                UserWarning,
-            )
-            effective_df = None
+            if df is None and self.survey_df_ is not None:
+                # n_PSU - n_strata = 0: df <= 0 gives NaN in safe_inference
+                warnings.warn(
+                    "The survey design has zero degrees of freedom (n_PSU - n_strata = 0), "
+                    "so its variance is not identified for inference. T-statistics, "
+                    "p-values and confidence intervals are NaN.",
+                    UserWarning,
+                    stacklevel=stacklevel,
+                )
+            else:
+                warnings.warn(
+                    f"Degrees of freedom is non-positive (df={effective_df}). "
+                    "Using normal distribution instead of t-distribution for inference.",
+                    UserWarning,
+                )
+                effective_df = None
 
         # Use project-standard NaN-safe inference (returns all-NaN when SE <= 0)
         from diff_diff.utils import safe_inference

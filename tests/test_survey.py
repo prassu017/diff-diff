@@ -3055,8 +3055,9 @@ class TestRound11Fixes:
         # Should succeed without error
         assert np.isfinite(result.att)
 
-    def test_twfe_event_study_nonpositive_df_fallback(self):
-        """The TWFE event-study mode with df=0 falls back to the normal distribution."""
+    @pytest.mark.parametrize("fit", ["event_study", "static", "did"])
+    def test_zero_survey_df_withholds_inference(self, fit):
+        """With one PSU per stratum (df_survey=0) estimates and SEs stay, inference is NaN."""
         np.random.seed(42)
         n = 40
         # 4 strata, 1 PSU per stratum → n_PSU=4, n_strata=4, df_survey=0
@@ -3079,26 +3080,30 @@ class TestRound11Fixes:
             psu="cluster",
             lonely_psu="adjust",
         )
-        es = TwoWayFixedEffects()
-        with pytest.warns(UserWarning, match="non-positive"):
-            result = es.fit(
-                df,
-                outcome="outcome",
-                treatment="treated",
-                time="time",
-                event_study=True,
-                spec="pooled",
-                post_periods=[2, 3],
-                survey_design=sd,
-            )
-        # Period effects with finite SE > 0 should have finite p-values
-        # (normal distribution fallback, not NaN from t(df=0))
-        for row in np.where(~result.is_reference)[0]:
-            se, p_value, period = result.se[row], result.p_value[row], result.event_time[row]
-            if np.isfinite(se) and se > 0:
-                assert np.isfinite(
-                    p_value
-                ), f"Period {period}: finite SE={se} but p_value={p_value}"
+        df["post"] = (df["time"] >= 2).astype(int)
+        cols = {"outcome": "outcome", "treatment": "treated", "survey_design": sd}
+        with pytest.warns(UserWarning, match="zero degrees of freedom"):
+            if fit == "event_study":
+                result = TwoWayFixedEffects().fit(
+                    df, time="time", event_study=True, spec="pooled", post_periods=[2, 3], **cols
+                )
+            elif fit == "static":
+                df["unit"] = np.repeat(np.arange(10), 4)
+                df["treated"] = (df["unit"] % 2 == 0).astype(int)
+                df["strat"] = df["cluster"] = df["unit"]
+                result = TwoWayFixedEffects().fit(df, post="post", unit="unit", **cols)
+            else:
+                result = DifferenceInDifferences().fit(df, post="post", **cols)
+        if fit == "event_study":
+            assert result.df_survey == 0
+            rows = result.to_dataframe()[~result.is_reference]
+            assert (rows["se"] > 0).all() and np.isfinite(rows["att"]).all()
+            inference = rows[["t_stat", "p_value", "conf_int_lower", "conf_int_upper"]]
+            assert inference.isna().all().all()
+        else:
+            assert result.survey_metadata.df_survey == 0
+            assert np.isfinite(result.att) and result.se > 0
+            assert np.isnan([result.t_stat, result.p_value, *result.conf_int]).all()
 
 
 class TestRound13Fixes:

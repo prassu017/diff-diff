@@ -1756,6 +1756,37 @@ class TestSunAbrahamVcovType:
                     survey_design=sd,
                 )
 
+    def test_zero_survey_df_withholds_inference(self):
+        """One PSU per stratum: the aggregates are not given t(1) inference."""
+        from diff_diff.survey import SurveyDesign
+
+        rng = np.random.default_rng(3)
+        first = [0, 3, 4, 0, 3, 4]
+        data = pd.DataFrame(
+            [(u, t, first[u], u + 0.2 * t + rng.normal(), 1.0) for u in range(6) for t in range(6)],
+            columns=["unit", "time", "first", "y", "w"],
+        )
+        design = SurveyDesign(weights="w", strata="unit", psu="unit", lonely_psu="adjust")
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            r = SunAbraham().fit(
+                data,
+                outcome="y",
+                unit="unit",
+                time="time",
+                first_treat="first",
+                survey_design=design,
+            )
+        messages = [str(w.message) for w in caught]
+        assert sum("zero degrees of freedom" in m for m in messages) == 1
+        assert not any("normal distribution" in m for m in messages)
+        assert r.survey_metadata.df_survey == 0
+        assert np.isfinite(r.att) and r.se > 0
+        assert np.isnan([r.t_stat, r.p_value, *r.conf_int]).all()
+        for row in r.event_study_effects.values():
+            assert np.isfinite(row["effect"]) and row["se"] > 0
+            assert np.isnan([row["t_stat"], row["p_value"], *row["conf_int"]]).all()
+
     def test_hc1_survey_design_preserves_unit_psu_injection(self):
         """SA(vcov_type='hc1') + survey_design= (no explicit PSU/cluster)
         injects unit as PSU; verifies n_psu == n_units and df_survey > 0.

@@ -1770,11 +1770,17 @@ class SunAbraham(BaseEstimator):
         )
 
         # Survey degrees of freedom for t-distribution inference
-        _sa_survey_df = (
-            max(survey_metadata.df_survey, 1)
-            if survey_metadata is not None and survey_metadata.df_survey is not None
-            else None
-        )
+        _sa_survey_df = survey_metadata.df_survey if survey_metadata is not None else None
+        # The bootstrap has its own p-values and intervals, without a df
+        if _sa_survey_df is not None and _sa_survey_df <= 0 and self.n_bootstrap == 0:
+            warnings.warn(
+                "SunAbraham: the survey design has zero degrees of freedom "
+                "(n_PSU - n_strata = 0), so its variance is not identified "
+                "for inference. Estimates and standard errors are reported; "
+                "t-statistics, p-values and confidence intervals are NaN.",
+                UserWarning,
+                stacklevel=2,
+            )
         # Replicate df: rank-deficient → NaN inference (the dropped-replicate
         # cap min(df, n_valid - 1) is applied after the replicate refit below)
         if _uses_replicate_sa and _sa_survey_df is None:
@@ -2538,8 +2544,6 @@ class SunAbraham(BaseEstimator):
             n_cov = len(covariates or [])
             dense_cells = n_obs * (1 + n_interactions + n_cov + (n_units_fe - 1) + (n_times_fe - 1))
             if dense_cells > 50_000_000:
-                import warnings
-
                 warnings.warn(
                     f"SunAbraham(vcov_type={vcov_type!r}) builds a dense "
                     f"full-dummy saturated design (~{dense_cells:,} float64 "
@@ -2726,8 +2730,11 @@ class SunAbraham(BaseEstimator):
             df_residual, n_clusters = reg.df_, reg.n_clusters_
             # coef_index_map is 0-based within the interactions block; under
             # full-dummy we shift by +1 to skip the intercept.
-            for key, idx in coef_index_map.items():
-                cohort_ses[key] = reg._computed_inference(idx + coef_offset).se
+            with warnings.catch_warnings():
+                # fit() gives this warning once for the whole design
+                warnings.filterwarnings("ignore", message="The survey design has zero degrees")
+                for key, idx in coef_index_map.items():
+                    cohort_ses[key] = reg._computed_inference(idx + coef_offset).se
 
         cohort_effects: Dict[Tuple[Any, int], float] = {
             key: float(coefficients[idx + coef_offset]) for key, idx in coef_index_map.items()

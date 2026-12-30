@@ -2489,16 +2489,27 @@ class DifferenceInDifferences(BaseEstimator):
                 if survey_metadata is not None:
                     survey_metadata.df_survey = df if df > 0 else None
 
-        # Guard: fall back to normal distribution if df is non-positive
-        # Skip for replicate designs — df=0 is intentional for NaN inference
+        # Guard: a survey design without degrees of freedom keeps df=0, which gives
+        # NaN inference; any other non-positive df falls back to the normal
+        # distribution. Skip for replicate designs — df=0 is intentional there
         if df is not None and df <= 0 and not _uses_replicate_mp and not _df_cluster_knob_invalid:
-            warnings.warn(
-                f"Degrees of freedom is non-positive (df={df}). "
-                "Using normal distribution instead of t-distribution for inference.",
-                UserWarning,
-                stacklevel=2 + _frame_offset,
-            )
-            df = None
+            if resolved_survey is not None and resolved_survey.df_survey is not None:
+                warnings.warn(
+                    f"{estimator_name}: the survey design has zero degrees of freedom "
+                    "(n_PSU - n_strata = 0), so its variance is not identified "
+                    "for inference. Estimates and standard errors are reported; "
+                    "t-statistics, p-values and confidence intervals are NaN.",
+                    UserWarning,
+                    stacklevel=2 + _frame_offset,
+                )
+            else:
+                warnings.warn(
+                    f"Degrees of freedom is non-positive (df={df}). "
+                    "Using normal distribution instead of t-distribution for inference.",
+                    UserWarning,
+                    stacklevel=2 + _frame_offset,
+                )
+                df = None
 
         # Note: there is no separate homoskedastic-vcov branch here; the
         # vcov_type dispatch in solve_ols above routes vcov_type="classical"
